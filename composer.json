@@ -1,0 +1,16 @@
+{
+  "config": {
+    "classmap-authoritative": true
+  },
+  "autoload": {
+    "psr-4": {
+      "Sample\\iTop\\Extension\\": "src"
+    }
+  },
+  "name": "sample/approval-process-change-mgmt",
+  "type": "itop-extension",
+  "description": "approval process for change management",
+  "require": {
+    "composer-runtime-api": "^2.0"
+  }
+}

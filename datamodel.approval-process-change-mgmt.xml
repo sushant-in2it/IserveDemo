@@ -1,0 +1,861 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<itop_design xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1.6">
+  <constants>
+  </constants>
+  <classes>
+    <class id="Change">
+      <fields>
+        <field id="status" xsi:type="AttributeEnum" _delta="redefine">
+          <values>
+            <value id="approved">approved</value>
+            <value id="assigned">assigned</value>
+            <value id="closed">closed</value>
+            <value id="implemented">implemented</value>
+            <value id="monitored">monitored</value>
+            <value id="new">new</value>
+            <value id="notapproved">notapproved</value>
+            <value id="plannedscheduled">plannedscheduled</value>
+            <value id="rejected">rejected</value>
+            <value id="validated">validated</value>
+            <value id="rollback">rollback</value>
+
+            <value id="waiting_manager_approval">waiting_manager_approval</value>
+            <value id="manager_rejected">manager_rejected</value>
+            <value id="manager_approved">manager_approved</value>
+
+            <value id="waiting_supervisor_approval">waiting_supervisor_approval</value>
+            <value id="supervisor_rejected">supervisor_rejected</value>
+            <value id="supervisor_approved">supervisor_approved</value>
+          </values>
+          <sql>status</sql>
+          <default_value>new</default_value>
+          <is_null_allowed>true</is_null_allowed>
+        </field>
+      </fields>
+    </class>
+
+    <class id="ApprovalRule" _delta="must_exist">
+      <fields>
+        <field id="apply_to_change" xsi:type="AttributeEnumSet" _delta="define">
+          <values>
+            <value id="NormalChange">NormalChange</value>
+            <value id="EmergencyChange">EmergencyChange</value>
+            <value id="RoutineChange">RoutineChange</value>
+          </values>
+          <sql>apply_to_change</sql>
+          <is_null_allowed>true</is_null_allowed>
+        </field>
+      </fields>
+      <presentation>
+        <details>
+          <items>
+            <item id="col:col1">
+              <items>
+                <item id="fieldset:ApprovalRule:baseinfo">
+                  <items>
+                    <item id="apply_to_change" _delta="define">
+                      <rank>35</rank>
+                    </item>
+                  </items>
+                </item>
+              </items>
+            </item>
+          </items>
+        </details>
+      </presentation>
+    </class>
+
+    <class id="ChangeApprovalScheme" _delta="define">
+      <parent>ApprovalScheme</parent>
+      <properties>
+        <category>application</category>
+        <abstract>false</abstract>
+        <key_type>autoincrement</key_type>
+        <db_table>change_approval_scheme</db_table>
+        <db_key_field>id</db_key_field>
+        <db_final_class_field/>
+        <naming>
+          <format>%1$s %2$s</format>
+          <attributes>
+            <attribute id="obj_class"/>
+            <attribute id="obj_key"/>
+          </attributes>
+        </naming>
+        <display_template/>
+        <icon/>
+        <reconciliation>
+          <attributes>
+            <attribute id="label"/>
+          </attributes>
+        </reconciliation>
+      </properties>
+      <fields/>
+      <methods>
+
+        <method id="GetApprovalScheme">
+          <static>true</static>
+          <access>public</access>
+          <type>Overload-DBObject</type>
+          <code><![CDATA[
+            public static function GetApprovalScheme($oObject, $sReachingState)
+            {
+              $aExitConditionCodes = array(
+                'first_reply'   => ApprovalScheme::EXIT_ON_FIRST_REPLY,
+                'first_reject'  => ApprovalScheme::EXIT_ON_FIRST_REJECT,
+                'first_approve' => ApprovalScheme::EXIT_ON_FIRST_APPROVE,
+              );
+
+              if (!($oObject instanceof Change)) {
+                return null;
+              }
+
+              if ($sReachingState === 'new') {
+                $sClass = get_class($oObject);
+
+                $oRuleSet = new DBObjectSet(
+                  DBObjectSearch::FromOQL(
+                    "SELECT ApprovalRule WHERE apply_to_change LIKE :pattern"
+                  ),
+                  array(),
+                  array('pattern' => '%|' . $sClass . '|%')
+                );
+
+                if ($oRuleSet->Count() === 0) {
+                  return null;
+                }
+
+                $oObject->ApplyStimulus('ev_waiting_manager_approval');
+                return null;
+              }
+
+              if ($sReachingState === 'waiting_manager_approval') {
+                $sClass = get_class($oObject);
+
+                $oRuleSet = new DBObjectSet(
+                  DBObjectSearch::FromOQL(
+                    "SELECT ApprovalRule WHERE apply_to_change LIKE :pattern"
+                  ),
+                  array(),
+                  array('pattern' => '%|' . $sClass . '|%')
+                );
+
+                if ($oRuleSet->Count() === 0) {
+                  return null;
+                }
+
+                $oRule      = $oRuleSet->Fetch();
+                $oScheme    = new ChangeApprovalScheme();
+                $bStepAdded = false;
+
+                if ($oScheme->AddStepFromQuery(
+                  $oObject,
+                  $oRule->Get('level1_rule'),
+                  (int)$oRule->Get('level1_timeout') * 3600,
+                  ($oRule->Get('level1_default_approval') === 'yes'),
+                  $aExitConditionCodes[$oRule->Get('level1_exit_condition')],
+                  false
+                )) {
+                  $bStepAdded = true;
+                }
+
+                $sLevel2Rule = $oRule->Get('level2_rule');
+                if (!empty($sLevel2Rule)) {
+                  if ($oScheme->AddStepFromQuery(
+                    $oObject,
+                    $sLevel2Rule,
+                    (int)$oRule->Get('level2_timeout') * 3600,
+                    ($oRule->Get('level2_default_approval') === 'yes'),
+                    $aExitConditionCodes[$oRule->Get('level2_exit_condition')],
+                    false
+                  )) {
+                    $bStepAdded = true;
+                  }
+                }
+
+                return $bStepAdded ? $oScheme : null;
+              }
+
+              if ($sReachingState === 'waiting_supervisor_approval') {
+
+                $oFresh = MetaModel::GetObject(get_class($oObject), $oObject->GetKey(), false, true);
+                if (!$oFresh) return null;
+
+                $iSupervisorId = (int)$oFresh->Get('supervisor_id');
+                if ($iSupervisorId <= 0) return null;
+
+                $oSearch = DBObjectSearch::FromOQL(
+                  'SELECT Person AS m JOIN Person AS e ON e.manager_id = m.id WHERE e.id = :sid'
+                );
+                $oSearch->AllowAllData();
+                $oManagerSet = new DBObjectSet($oSearch, array(), array('sid' => $iSupervisorId));
+                if ($oManagerSet->Count() === 0) return null;
+
+                $sClass   = get_class($oFresh);
+                $oRuleSet = new DBObjectSet(
+                    DBObjectSearch::FromOQL("SELECT ApprovalRule WHERE apply_to_change LIKE :pattern"),
+                    array(),
+                    array('pattern' => '%|' . $sClass . '|%')
+                );
+                if ($oRuleSet->Count() === 0) return null;
+
+                $oRule      = $oRuleSet->Fetch();
+                $oScheme    = new ChangeApprovalScheme();
+                $bStepAdded = false;
+
+                $aExitConditionCodes = array(
+                    'first_reply'   => ApprovalScheme::EXIT_ON_FIRST_REPLY,
+                    'first_reject'  => ApprovalScheme::EXIT_ON_FIRST_REJECT,
+                    'first_approve' => ApprovalScheme::EXIT_ON_FIRST_APPROVE,
+                );
+
+                if ($oScheme->AddStepFromQuery(
+                    $oFresh,
+                    'SELECT Person AS m JOIN Person AS e ON e.manager_id = m.id WHERE e.id = ' . $iSupervisorId,
+                    (int)$oRule->Get('level1_timeout') * 3600,
+                    ($oRule->Get('level1_default_approval') === 'yes'),
+                    $aExitConditionCodes[$oRule->Get('level1_exit_condition')],
+                    false
+                )) {
+                    $bStepAdded = true;
+                }
+
+                $sLevel2Rule = $oRule->Get('level2_rule');
+                if (!empty($sLevel2Rule)) {
+                    if ($oScheme->AddStepFromQuery(
+                        $oFresh,
+                        $sLevel2Rule,
+                        (int)$oRule->Get('level2_timeout') * 3600,
+                        ($oRule->Get('level2_default_approval') === 'yes'),
+                        $aExitConditionCodes[$oRule->Get('level2_exit_condition')],
+                        false
+                    )) {
+                        $bStepAdded = true;
+                    }
+                }
+
+                return $bStepAdded ? $oScheme : null;
+              }
+
+              return null;
+            }
+          ]]></code>
+        </method>
+
+        <method id="DoApprove">
+          <static>false</static>
+          <access>public</access>
+          <type>Overload-DBObject</type>
+          <code><![CDATA[
+            public function DoApprove(&$oObject)
+            {
+              $aMap = array(
+                'waiting_manager_approval'        => 'ev_manager_approved',
+                'waiting_supervisor_approval'     => 'ev_supervisor_approved',
+              );
+
+              $sState    = $oObject->GetState();
+              $sStimulus = isset($aMap[$sState]) ? $aMap[$sState] : null;
+
+              if ($sStimulus) {
+                try {
+                  $oObject->ApplyStimulus($sStimulus);
+                } catch (Exception $e) {
+                  IssueLog::Warning(
+                    '[change-approval-scheme] DoApprove ('.$sState.'): '
+                    . $e->getMessage()
+                  );
+                }
+              }
+            }
+          ]]></code>
+        </method>
+
+        <method id="DoReject">
+          <static>false</static>
+          <access>public</access>
+          <type>Overload-DBObject</type>
+          <code><![CDATA[
+            public function DoReject(&$oObject)
+            {
+              $aMap = [
+                'waiting_manager_approval'    => 'ev_manager_rejected',
+                'waiting_supervisor_approval' => 'ev_supervisor_rejected',
+              ];
+
+              $sState    = $oObject->GetState();
+              $sStimulus = isset($aMap[$sState]) ? $aMap[$sState] : null;
+
+              if (! $sStimulus) {
+                  return;
+              }
+
+              $sRejectionComment = '';
+
+              $aSteps        = $this->GetSteps();
+              $iCurrentStep  = $this->Get('current_step');
+              $iFinishedStep = max(0, $iCurrentStep - 1);
+
+              if (isset($aSteps[$iFinishedStep]['approvers'])) {
+                foreach ($aSteps[$iFinishedStep]['approvers'] as $aApproverData) {
+                  if (! empty($aApproverData['comment'])) {
+                    $sRejectionComment = $aApproverData['comment'];
+                    break;
+                  }
+                }
+              }
+
+              if (empty($sRejectionComment)) {
+                $sAbortComment = $this->Get('abort_comment');
+                if (! empty($sAbortComment)) {
+                  $sRejectionComment = $sAbortComment;
+                }
+              }
+
+              if (! empty($sRejectionComment)) {
+                try {
+                  $oObject->Set('reason', $sRejectionComment);
+                } catch (Exception $e) {
+                  IssueLog::Warning('[change-approval-scheme] Could not set reason: ' . $e->getMessage());
+                }
+              }
+
+              try {
+                $oObject->ApplyStimulus($sStimulus);
+              } catch (Exception $e) {
+                IssueLog::Warning('[change-approval-scheme] DoReject (' . $sState . '): ' . $e->getMessage());
+              }
+            }
+          ]]></code>
+        </method>
+
+        <method id="GetFormBody">
+          <static>false</static>
+          <access>public</access>
+          <type>Overload-DBObject</type>
+          <code><![CDATA[
+            public function GetFormBody($sContactClass, $iContactId)
+            {
+              return '
+                <div id="comment_mandatory" style="display:none; font-weight:bold; margin:8px 0;">'
+                  . Dict::S('Approval:Comment-Mandatory').
+                '</div>
+              ';
+            }
+          ]]></code>
+        </method>
+
+        <method id="GetTitle">
+          <static>false</static>
+          <access>public</access>
+          <type>Overload-DBObject</type>
+          <code><![CDATA[
+            public function GetTitle($sContactClass, $iContactId)
+            {
+              return Dict::S('ChangeApproval:Title');
+            }
+          ]]></code>
+        </method>
+
+        <method id="IsAllowedToAbort">
+          <static>false</static>
+          <access>public</access>
+          <type>Overload-DBObject</type>
+          <code><![CDATA[
+            public function IsAllowedToAbort($oUser = null)
+            {
+              if (is_null($oUser)) {
+                $oUser = UserRights::GetUserObject();
+              }
+              if (is_null($oUser)) return false;
+
+              $sAllowedProfiles = MetaModel::GetConfig()->GetModuleSetting(
+                'combodo-approval-extended', 'bypass_profiles',
+                'Administrator, Service Manager'
+              );
+              $aAllowed = array_map('trim', explode(',', $sAllowedProfiles));
+
+              $oProfileSet = $oUser->Get('profile_list');
+              while ($oProfile = $oProfileSet->Fetch()) {
+                if (in_array($oProfile->Get('profile'), $aAllowed)) {
+                  return true;
+                }
+              }
+              return false;
+            }
+          ]]></code>
+        </method>
+
+        <method id="MakeReplyUrl">
+          <static>false</static>
+          <access>public</access>
+          <type>Overload-DBObject</type>
+          <code><![CDATA[
+            public function MakeReplyUrl($sContactClass, $iContactId, $bFromGUI = true)
+            {
+              $sPassCode = $this->GetContactPassCode($sContactClass, $iContactId);
+              if (is_null($sPassCode))
+              {
+                return null;
+              }
+
+              $sToken = $this->GetKey().'-'.$this->Get('current_step').'-'.$sContactClass.'-'.$iContactId.'-'.$sPassCode;
+
+              $sReplyUrl = utils::GetAbsoluteUrlModulesRoot().'approval-base/approve.php?token='.$sToken;
+
+              if ($bFromGUI)
+              {
+                $sReplyUrl .= '&from=object_details';
+              }
+
+              return $sReplyUrl;
+            }
+          ]]></code>
+        </method>
+
+      </methods>
+      <presentation/>
+    </class>
+
+    <class id="NormalChange">
+      <lifecycle _delta="must_exist">
+        <attribute>status</attribute>
+
+        <stimuli>
+          <stimulus id="ev_waiting_manager_approval" xsi:type="StimulusUserAction" _delta="define"/>
+          <stimulus id="ev_manager_approved" xsi:type="StimulusUserAction" _delta="define"/>
+          <stimulus id="ev_manager_rejected" xsi:type="StimulusUserAction" _delta="define"/>
+
+          <stimulus id="ev_waiting_supervisor_approval" xsi:type="StimulusUserAction" _delta="define"/>
+          <stimulus id="ev_supervisor_rejected" xsi:type="StimulusUserAction" _delta="define"/>
+          <stimulus id="ev_supervisor_approved" xsi:type="StimulusUserAction" _delta="define"/>
+        </stimuli>
+
+        <states>
+
+          <state id="new" _delta="must_exist">
+            <transitions>
+              <transition id="ev_waiting_manager_approval" _delta="define">
+                <target>waiting_manager_approval</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="waiting_manager_approval" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+              <transition id="ev_manager_rejected" _delta="define">
+                <target>manager_rejected</target>
+                <actions/>
+              </transition>
+              <transition id="ev_manager_approved" _delta="define">
+                <target>manager_approved</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="manager_approved" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+              <transition id="ev_validate" _delta="define">
+                <target>validated</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="assigned" _delta="must_exist">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+              <transition id="ev_waiting_supervisor_approval" _delta="define">
+                <target>waiting_supervisor_approval</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="waiting_supervisor_approval" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+            <transitions>
+              <transition id="ev_supervisor_approved" _delta="define">
+                <target>supervisor_approved</target>
+                <actions/>
+              </transition>
+              <transition id="ev_supervisor_rejected" _delta="define">
+                <target>supervisor_rejected</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="supervisor_approved" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+            <transitions>
+              <transition id="ev_plan" _delta="define">
+                <target>plannedscheduled</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="manager_rejected" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+            </transitions>
+          </state>
+
+          <state id="supervisor_rejected" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+            </transitions>
+          </state>
+
+        </states>
+      </lifecycle>
+
+    </class>
+
+    <class id="EmergencyChange">
+      <lifecycle _delta="must_exist">
+        <attribute>status</attribute>
+
+        <stimuli>
+          <stimulus id="ev_waiting_manager_approval" xsi:type="StimulusUserAction" _delta="define"/>
+          <stimulus id="ev_manager_approved" xsi:type="StimulusUserAction" _delta="define"/>
+          <stimulus id="ev_manager_rejected" xsi:type="StimulusUserAction" _delta="define"/>
+
+          <stimulus id="ev_waiting_supervisor_approval" xsi:type="StimulusUserAction" _delta="define"/>
+          <stimulus id="ev_supervisor_rejected" xsi:type="StimulusUserAction" _delta="define"/>
+          <stimulus id="ev_supervisor_approved" xsi:type="StimulusUserAction" _delta="define"/>
+        </stimuli>
+
+        <states>
+
+          <state id="new">
+            <transitions>
+              <transition id="ev_waiting_manager_approval" _delta="define">
+                <target>waiting_manager_approval</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="waiting_manager_approval" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+              <transition id="ev_manager_approved" _delta="define">
+                <target>manager_approved</target>
+                <actions/>
+              </transition>
+              <transition id="ev_manager_rejected" _delta="define">
+                <target>manager_rejected</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="manager_approved" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+              <transition id="ev_assign" _delta="define">
+                <target>assigned</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="manager_rejected" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+            </transitions>
+          </state>
+
+          <state id="assigned">
+            <transitions>
+              <transition id="ev_waiting_supervisor_approval" _delta="define">
+                <target>waiting_supervisor_approval</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="waiting_supervisor_approval" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+            <transitions>
+              <transition id="ev_supervisor_approved" _delta="define">
+                <target>supervisor_approved</target>
+                <actions/>
+              </transition>
+              <transition id="ev_supervisor_rejected" _delta="define">
+                <target>supervisor_rejected</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="supervisor_approved" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+            <transitions>
+              <transition id="ev_plan" _delta="define">
+                <target>plannedscheduled</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="supervisor_rejected" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+            </transitions>
+          </state>
+
+        </states>
+      </lifecycle>
+    </class>
+
+    <!-- <class id="RoutineChange">
+      <lifecycle _delta="must_exist">
+        <attribute>status</attribute>
+
+        <stimuli>
+          <stimulus id="ev_waiting_for_approval" xsi:type="StimulusUserAction" _delta="define"/>
+          <stimulus id="ev_reject" xsi:type="StimulusUserAction" _delta="define"/>
+        </stimuli>
+
+        <states>
+
+          <state id="new">
+            <transitions>
+              <transition id="ev_waiting_for_approval" _delta="define">
+                <target>waiting_for_approval</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+          <state id="waiting_for_approval" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+              <transition id="ev_approve" _delta="define">
+                <target>assigned</target>
+                <actions/>
+              </transition>
+              <transition id="ev_reject" _delta="define">
+                <target>rejected</target>
+                <actions/>
+              </transition>
+            </transitions>
+          </state>
+
+        </states>
+      </lifecycle>
+    </class> -->
+
+  </classes>
+  <!-- <menus>
+    <menu id="ApprovalProcessChangeMgmt" xsi:type="WebPageMenuNode" _delta="define">
+      <parent>RequestManagement</parent>
+      <rank>1000</rank>
+      <url>$pages/exec.php?exec_module=approval-process-change-mgmt&amp;exec_page=ui.approval-process-change-mgmt.php</url>
+    </menu>
+  </menus> -->
+  <user_rights>
+    <groups>
+    </groups>
+    <profiles>
+    </profiles>
+  </user_rights>
+</itop_design>
