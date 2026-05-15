@@ -745,11 +745,6 @@
             </transitions>
           </state>
 
-
-
-
-          
-
           <state id="supervisor_approved" _delta="define">
             <flags>
               <attribute id="title">
