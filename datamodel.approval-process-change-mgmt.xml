@@ -787,6 +787,25 @@
             <transitions>
             </transitions>
           </state>
+          <state id="supervisor_rejected" _delta="define">
+            <flags>
+              <attribute id="title">
+                <read_only/>
+              </attribute>
+              <attribute id="description">
+                <read_only/>
+              </attribute>
+              <attribute id="org_id">
+                <read_only/>
+              </attribute>
+              <attribute id="caller_id">
+                <read_only/>
+              </attribute>
+            </flags>
+
+            <transitions>
+            </transitions>
+          </state>
 
         </states>
       </lifecycle>
