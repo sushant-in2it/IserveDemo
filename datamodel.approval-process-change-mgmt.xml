@@ -628,7 +628,7 @@
 
         <states>
 
-          <state id="new">
+          <state id="new" _delta="must_exist">
             <transitions>
               <transition id="ev_waiting_manager_approval" _delta="define">
                 <target>waiting_manager_approval</target>
@@ -709,7 +709,7 @@
             </transitions>
           </state>
 
-          <state id="assigned">
+          <state id="assigned" _delta="must_exist">
             <transitions>
               <transition id="ev_waiting_supervisor_approval" _delta="define">
                 <target>waiting_supervisor_approval</target>
