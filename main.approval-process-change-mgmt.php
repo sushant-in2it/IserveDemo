@@ -72,7 +72,12 @@ class ChangeApprovalSchemeMgmt extends AbstractApplicationObjectExtension
 class ChangeApprovalSchemeUIExtension implements iPageUIExtension
 {
     public function GetBannerHtml(iTopWebPage $oPage) { return ''; }
-    public function GetNorthPaneHtml(iTopWebPage $oPage) { return ''; }
+
+    public function GetNorthPaneHtml(iTopWebPage $oPage) 
+    { 
+        $oPage->add_linked_script(utils::GetAbsoluteUrlAppRoot().'env-production/approval-process-change-mgmt/assets/js/script.js');
+        return ''; 
+    }
     public function GetSouthPaneHtml(iTopWebPage $oPage) { return ''; }
 }
 
