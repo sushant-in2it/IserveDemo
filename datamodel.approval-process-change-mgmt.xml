@@ -412,6 +412,45 @@
           ]]></code>
         </method>
 
+        <method id="RecordComment">
+          <static>false</static>
+          <access>protected</access>
+          <type>Overload-DBObject</type>
+          <code><![CDATA[
+            protected function RecordComment($sComment, $sIssuerInfo)
+            {
+              $sAttCode = 'private_log';
+
+              if ($sAttCode != '')
+              {
+                if (MetaModel::IsValidAttCode($this->Get('obj_class'), $sAttCode))
+                {
+                  if ($oObject = MetaModel::GetObject($this->Get('obj_class'), $this->Get('obj_key'), false, true))
+                  {
+                    $value = $oObject->Get($sAttCode);
+                    $oAttDef = MetaModel::GetAttributeDef($this->Get('obj_class'), $sAttCode);
+
+                    if ($oAttDef instanceof AttributeCaseLog)
+                    {
+                      $sHtml = utils::TextToHtml($sComment);
+                      $value->AddLogEntry('<b>'.$sIssuerInfo.'</b><br>'.$sHtml);
+                    }
+                    else
+                    {
+                      $sDate = date(Dict::S('UI:CaseLog:DateFormat'));
+                      $value .= "\n$sDate - ".$sIssuerInfo." :";
+                      $value .= "\n".$sComment;
+                    }
+
+                    $oObject->Set($sAttCode, $value);
+                    $oObject->DBUpdate();
+                  }
+                }
+              }
+            }
+          ]]></code>
+        </method>
+
       </methods>
       <presentation/>
     </class>
